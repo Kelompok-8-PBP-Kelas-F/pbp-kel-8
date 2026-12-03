@@ -7,3 +7,5 @@ django-tailwind
 django-browser-reload
 requests>=2.32,<3
 Pillow
+djangorestframework
+django-cors-headers

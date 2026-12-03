@@ -552,7 +552,7 @@ class ForumGetPostsAPITests(TestCase):
     def test_get_posts_api_invalid_method(self):
         response = self.client.post(reverse("forum:get_posts_api"))
         self.assertEqual(response.status_code, 405)
-        self.assertEqual(response.json()["error"], "Invalid request method")
+        self.assertIn("detail", response.json())
 
 
 class ForumCreatePostAPITests(TestCase):
@@ -853,7 +853,7 @@ class ForumLikeAPITests(TestCase):
     def test_like_post_api_unauthenticated(self):
         response = self.client.post(self.url)
         self.assertEqual(response.status_code, 401)
-        self.assertEqual(response.json()["error"], "Authentication required. Silakan masuk terlebih dahulu.")
+        self.assertIn("detail", response.json())
 
     def test_like_post_api_not_found(self):
         self.client.force_login(self.user1)
@@ -983,7 +983,7 @@ class ForumCommentAPITests(TestCase):
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["error"], "Komentar tidak boleh kosong.")
+        self.assertIn("detail", response.json())
 
     def test_add_comment_api_invalid_method(self):
         self.client.force_login(self.comment_author)
@@ -1177,3 +1177,146 @@ class ForumCreateModalTests(TestCase):
         self.assertContains(response, 'id="sidebar-image-preview-container"')
         self.assertContains(response, 'id="preview-post-title"')
         self.assertContains(response, 'id="preview-post-content"')
+
+
+class ForumDRFFlutterIntegrationTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="flutter_user",
+            password="flutter_password123",
+        )
+        self.other_user = User.objects.create_user(
+            username="other_flutter_user",
+            password="flutter_password123",
+        )
+        self.post = Forum.objects.create(
+            author_username=self.user.username,
+            title="Flutter Thread",
+            content="Konten awal dari Flutter",
+            category="DISCUSSION",
+        )
+        self.token_url = reverse("api_token_auth")
+        self.logout_url = reverse("api_logout")
+        self.posts_url = reverse("forum_api:post_list_create")
+        self.detail_url = reverse("forum_api:post_detail", args=[self.post.id])
+        self.like_url = reverse("forum_api:post_like", args=[self.post.id])
+        self.comments_url = reverse("forum_api:post_comments", args=[self.post.id])
+
+    def _obtain_token(self, username="flutter_user", password="flutter_password123"):
+        response = self.client.post(
+            self.token_url,
+            data=json.dumps({"username": username, "password": password}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        return response.json()["token"]
+
+    def test_token_login_and_logout_lifecycle(self):
+        token = self._obtain_token()
+        headers = {"HTTP_AUTHORIZATION": f"Token {token}"}
+
+        logout_res = self.client.post(self.logout_url, **headers)
+        self.assertEqual(logout_res.status_code, 204)
+
+        # Revoked token must now return 401
+        post_res = self.client.post(
+            self.posts_url,
+            data=json.dumps({"title": "After Logout", "content": "Test", "category": "OOTD"}),
+            content_type="application/json",
+            **headers,
+        )
+        self.assertEqual(post_res.status_code, 401)
+
+    def test_v1_forum_crud_with_token_auth(self):
+        # 1. Public GET works without token
+        list_res = self.client.get(self.posts_url)
+        self.assertEqual(list_res.status_code, 200)
+        self.assertEqual(len(list_res.json()), 1)
+
+        # 2. Unauthenticated POST returns 401
+        unauth_res = self.client.post(
+            self.posts_url,
+            data=json.dumps({"title": "No Auth", "content": "Body", "category": "OOTD"}),
+            content_type="application/json",
+        )
+        self.assertEqual(unauth_res.status_code, 401)
+
+        # 3. Authenticated POST with Token creates post
+        token = self._obtain_token()
+        headers = {"HTTP_AUTHORIZATION": f"Token {token}"}
+        create_res = self.client.post(
+            self.posts_url,
+            data=json.dumps(
+                {
+                    "title": "Post Mobile Baru",
+                    "content": "Dibuat lewat DRF Token",
+                    "category": "OOTD",
+                }
+            ),
+            content_type="application/json",
+            **headers,
+        )
+        self.assertEqual(create_res.status_code, 201)
+        created_id = create_res.json()["id"]
+        self.assertEqual(create_res.json()["author_username"], self.user.username)
+        self.assertEqual(create_res.json()["category"], "OOTD")
+
+        # 4. PATCH update by owner
+        created_detail_url = reverse("forum_api:post_detail", args=[created_id])
+        patch_res = self.client.patch(
+            created_detail_url,
+            data=json.dumps({"title": "Post Mobile Updated"}),
+            content_type="application/json",
+            **headers,
+        )
+        self.assertEqual(patch_res.status_code, 200)
+        self.assertEqual(patch_res.json()["title"], "Post Mobile Updated")
+
+        # 5. Stranger cannot DELETE
+        other_token = self._obtain_token(username="other_flutter_user")
+        forbidden_res = self.client.delete(
+            created_detail_url,
+            HTTP_AUTHORIZATION=f"Token {other_token}",
+        )
+        self.assertEqual(forbidden_res.status_code, 403)
+
+        # 6. Owner DELETE returns 204
+        delete_res = self.client.delete(created_detail_url, **headers)
+        self.assertEqual(delete_res.status_code, 204)
+
+    def test_v1_like_and_comments_with_token_auth(self):
+        token = self._obtain_token()
+        headers = {"HTTP_AUTHORIZATION": f"Token {token}"}
+
+        like_res = self.client.post(self.like_url, **headers)
+        self.assertEqual(like_res.status_code, 200)
+        self.assertTrue(like_res.json()["liked"])
+        self.assertEqual(like_res.json()["total_likes"], 1)
+
+        comment_res = self.client.post(
+            self.comments_url,
+            data=json.dumps({"content": "Komentar dari Flutter"}),
+            content_type="application/json",
+            **headers,
+        )
+        self.assertEqual(comment_res.status_code, 201)
+        comment_id = comment_res.json()["comment"]["id"]
+
+        get_comments_res = self.client.get(self.comments_url)
+        self.assertEqual(get_comments_res.status_code, 200)
+        self.assertEqual(get_comments_res.json()["total_comments"], 1)
+
+        del_comment_res = self.client.delete(
+            reverse("forum_api:comment_delete", args=[comment_id]),
+            **headers,
+        )
+        self.assertEqual(del_comment_res.status_code, 200)
+        self.assertEqual(del_comment_res.json()["total_comments"], 0)
+
+    def test_cors_header_present_for_flutter_web_origin(self):
+        response = self.client.get(
+            self.posts_url,
+            HTTP_ORIGIN="http://localhost:54321",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Access-Control-Allow-Origin"], "*")
