@@ -238,3 +238,91 @@ class FetchFashionArticlesTests(TestCase):
         get_request.return_value.json.return_value = {"status": "ok"}
 
         self.assertEqual(fetch_fashion_articles(), [])
+
+
+class NewsApiTests(TestCase):
+    url = reverse("news_api:news_list")
+
+    @patch("news.api_views.fetch_fashion_articles")
+    def test_api_returns_normalized_articles(self, fetch_articles):
+        fetch_articles.return_value = [
+            {
+                "title": "Vintage Denim Jacket",
+                "description": "A sustainable guide to thrifting denim.",
+                "content": "Full content here.",
+                "url": "https://example.com/denim",
+                "urlToImage": "https://example.com/denim.jpg",
+                "source": {"id": "style", "name": "Style Daily"},
+                "author": "Jane Doe",
+                "publishedAt": "2026-12-01T10:00:00Z",
+            },
+            {
+                "title": None,
+                "source": None,
+            },
+        ]
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["query"], "")
+        self.assertEqual(payload["count"], 2)
+        self.assertEqual(
+            payload["articles"][0],
+            {
+                "title": "Vintage Denim Jacket",
+                "description": "A sustainable guide to thrifting denim.",
+                "content": "Full content here.",
+                "url": "https://example.com/denim",
+                "image_url": "https://example.com/denim.jpg",
+                "source_name": "Style Daily",
+                "author": "Jane Doe",
+                "published_at": "2026-12-01T10:00:00Z",
+            },
+        )
+        self.assertEqual(
+            payload["articles"][1],
+            {
+                "title": "",
+                "description": "",
+                "content": "",
+                "url": "",
+                "image_url": "",
+                "source_name": "",
+                "author": "",
+                "published_at": "",
+            },
+        )
+
+    @patch("news.api_views.fetch_fashion_articles")
+    def test_api_filters_by_query_case_insensitively(self, fetch_articles):
+        fetch_articles.return_value = [
+            {"title": "DENIM jacket", "source": {"name": "Style"}},
+            {"title": "Silk scarf", "description": "Vintage thrift"},
+        ]
+
+        response = self.client.get(self.url, {"q": "  denim "})
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["query"], "denim")
+        self.assertEqual(payload["count"], 1)
+        self.assertEqual(payload["articles"][0]["title"], "DENIM jacket")
+
+    @patch(
+        "news.api_views.fetch_fashion_articles",
+        side_effect=NewsAPIError("offline"),
+    )
+    def test_api_error_returns_503_with_message(self, fetch_articles):
+        with self.assertLogs("news.api_views", level="ERROR"):
+            response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 503)
+        payload = response.json()
+        self.assertEqual(
+            payload["error"],
+            "Berita fashion tidak tersedia saat ini. Silakan coba lagi nanti.",
+        )
+        self.assertEqual(payload["articles"], [])
+        self.assertEqual(payload["count"], 0)
