@@ -48,3 +48,28 @@ def fetch_fashion_articles():
         raise NewsAPIError("NewsAPI returned an invalid articles list.")
 
     return articles
+
+
+def filter_fashion_articles(articles, query):
+    """Filter fashion articles case-insensitively across title, description, content, and source name."""
+    cleaned_query = (query or "").strip()
+    if not cleaned_query:
+        return list(articles)
+
+    normalized_query = cleaned_query.casefold()
+    return [
+        article
+        for article in articles
+        if normalized_query
+        in " ".join(
+            str(value or "")
+            for value in (
+                article.get("title"),
+                article.get("description"),
+                article.get("content"),
+                (article.get("source") or {}).get("name")
+                if isinstance(article.get("source"), dict)
+                else "",
+            )
+        ).casefold()
+    ]

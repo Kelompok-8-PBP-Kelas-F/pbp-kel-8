@@ -2,7 +2,7 @@ import logging
 
 from django.shortcuts import render
 
-from .models import NewsAPIError, fetch_fashion_articles
+from .models import NewsAPIError, fetch_fashion_articles, filter_fashion_articles
 
 logger = logging.getLogger(__name__)
 
@@ -19,23 +19,7 @@ def news_index(request):
         error_message = "Berita fashion tidak tersedia saat ini. Silakan coba lagi nanti."
 
     if query:
-        normalized_query = query.casefold()
-        articles = [
-            article
-            for article in articles
-            if normalized_query
-            in " ".join(
-                str(value or "")
-                for value in (
-                    article.get("title"),
-                    article.get("description"),
-                    article.get("content"),
-                    (article.get("source") or {}).get("name")
-                    if isinstance(article.get("source"), dict)
-                    else "",
-                )
-            ).casefold()
-        ]
+        articles = filter_fashion_articles(articles, query)
 
     return render(
         request,
