@@ -22,12 +22,6 @@ class ForumSerializer(serializers.ModelSerializer):
         default="DISCUSSION",
     )
     category_code = serializers.CharField(source="category", read_only=True)
-    image = serializers.ImageField(required=False, allow_null=True, write_only=True)
-    remove_image = serializers.BooleanField(
-        required=False,
-        write_only=True,
-        default=False,
-    )
     image_url = serializers.URLField(required=False, allow_blank=True, allow_null=True)
     image_caption = serializers.CharField(
         max_length=200,
@@ -52,8 +46,6 @@ class ForumSerializer(serializers.ModelSerializer):
             "content",
             "category",
             "category_code",
-            "image",
-            "remove_image",
             "image_url",
             "image_caption",
             "image_count",
@@ -96,47 +88,10 @@ class ForumSerializer(serializers.ModelSerializer):
         cleaned = value.strip()
         return _escape_if_html(cleaned) if cleaned else ""
 
-    def create(self, validated_data):
-        validated_data.pop("remove_image", False)
-        image = validated_data.get("image")
-        image_url = validated_data.get("image_url")
-        if image:
-            validated_data["image_url"] = None
-        validated_data["image_count"] = 1 if (image or image_url) else 0
-        return super().create(validated_data)
-
-    def update(self, instance, validated_data):
-        remove_image = validated_data.pop("remove_image", False)
-        new_image = validated_data.get("image", serializers.empty)
-        new_image_url = validated_data.get("image_url", serializers.empty)
-
-        if remove_image:
-            if instance.image:
-                instance.image.delete(save=False)
-            instance.image = None
-            validated_data["image"] = None
-            validated_data["image_url"] = None
-        elif new_image is not serializers.empty and new_image is not None:
-            validated_data["image_url"] = None
-        elif new_image_url is not serializers.empty and new_image_url:
-            if instance.image:
-                instance.image.delete(save=False)
-            validated_data["image"] = None
-
-        updated = super().update(instance, validated_data)
-        updated.image_count = 1 if (updated.image or updated.image_url) else 0
-        updated.save(update_fields=["image_count"])
-        return updated
-
     def to_representation(self, instance):
         data = super().to_representation(instance)
         data["id"] = str(instance.id)
         data["category"] = instance.get_category_display()
-        if instance.image:
-            request = self.context.get("request")
-            url = instance.image.url
-            data["image_url"] = request.build_absolute_uri(url) if request else url
-        data["image_count"] = 1 if data.get("image_url") else 0
         data["created_at"] = instance.created_at.isoformat()
         data["updated_at"] = instance.updated_at.isoformat()
         return data
