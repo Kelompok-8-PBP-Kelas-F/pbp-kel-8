@@ -21,6 +21,7 @@ class Forum(models.Model):
         default='DISCUSSION',
     )
 
+    image = models.ImageField(upload_to='forum/posts/', blank=True, null=True)
     image_url = models.URLField(blank=True, null=True)
     image_caption = models.CharField(max_length=200, blank=True, null=True)
     image_count = models.IntegerField(default=0)
