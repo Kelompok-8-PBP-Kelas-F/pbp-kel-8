@@ -5,6 +5,8 @@ from django.test import TestCase, Client
 from django.contrib.auth.models import User
 from django.urls import reverse
 from .models import Category, Item, Wishlist
+from rest_framework.authtoken.models import Token
+from rest_framework.test import APITestCase
 
 LOGIN_URL = '/login/'
 
@@ -529,3 +531,115 @@ class ViewTests(TestCase):
         response = self.client.get(reverse('marketplace:wishlist'))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Buku Django')
+
+
+class MarketplaceAPITests(APITestCase):
+    def setUp(self):
+        self.seller = User.objects.create_user(
+            username='api_seller',
+            password='password123',
+        )
+        self.buyer = User.objects.create_user(
+            username='api_buyer',
+            password='password123',
+        )
+        self.category = Category.objects.create(name='Jacket')
+        self.item = Item.objects.create(
+            seller=self.seller,
+            category=self.category,
+            title='Vintage Jacket',
+            description='Good condition',
+            price=Decimal('150000'),
+            condition='preloved',
+            is_available=True,
+        )
+        self.seller_token = Token.objects.create(user=self.seller)
+        self.buyer_token = Token.objects.create(user=self.buyer)
+
+    def authenticate(self, token):
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {token.key}')
+
+    def test_public_item_list_and_filter(self):
+        response = self.client.get(
+            reverse('marketplace_api:item_list_create'),
+            {'q': 'vintage', 'category': str(self.category.id)},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(response.data['items'][0]['title'], 'Vintage Jacket')
+
+    def test_public_item_detail(self):
+        response = self.client.get(
+            reverse('marketplace_api:item_detail', args=[self.item.id]),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['id'], str(self.item.id))
+
+    def test_categories_endpoint(self):
+        response = self.client.get(reverse('marketplace_api:category_list'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['categories'][0]['name'], 'Jacket')
+
+    def test_seller_can_create_item(self):
+        self.authenticate(self.seller_token)
+        response = self.client.post(
+            reverse('marketplace_api:seller_item_list_create'),
+            {
+                'title': 'New Shirt',
+                'description': 'Brand new',
+                'price': '50000',
+                'condition': 'new',
+                'category': self.category.id,
+            },
+            format='multipart',
+        )
+        self.assertEqual(response.status_code, 201)
+        item = Item.objects.get(title='New Shirt')
+        self.assertEqual(item.seller, self.seller)
+
+    def test_seller_cannot_edit_another_users_item(self):
+        self.authenticate(self.buyer_token)
+        response = self.client.patch(
+            reverse('marketplace_api:seller_item_detail', args=[self.item.id]),
+            {'title': 'Unauthorized Edit'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_seller_can_mark_item_sold(self):
+        self.authenticate(self.seller_token)
+        response = self.client.patch(
+            reverse('marketplace_api:seller_item_detail', args=[self.item.id]),
+            {'is_available': False},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.item.refresh_from_db()
+        self.assertFalse(self.item.is_available)
+
+    def test_wishlist_requires_authentication(self):
+        response = self.client.post(
+            reverse('marketplace_api:wishlist_list_create'),
+            {'item': str(self.item.id)},
+            format='json',
+        )
+        self.assertIn(response.status_code, (401, 403))
+
+    def test_wishlist_toggle_and_delete(self):
+        self.authenticate(self.buyer_token)
+        toggle_url = reverse(
+            'marketplace_api:wishlist_toggle',
+            args=[self.item.id],
+        )
+        response = self.client.post(toggle_url, {}, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data['wishlisted'])
+        self.assertTrue(Wishlist.objects.filter(user=self.buyer, item=self.item).exists())
+
+        delete_url = reverse(
+            'marketplace_api:wishlist_delete',
+            args=[self.item.id],
+        )
+        response = self.client.delete(delete_url)
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(Wishlist.objects.filter(user=self.buyer, item=self.item).exists())
