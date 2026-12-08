@@ -166,6 +166,86 @@ class EventMapApiTests(TestCase):
         self.assertIsNone(response.json()["events"][0]["latitude"])
         self.assertIsNone(response.json()["events"][0]["longitude"])
 
+    def test_authenticated_user_can_create_event_with_geocoded_location(self):
+        organizer = get_user_model().objects.create_user(username="event-creator")
+        self.client.force_login(organizer)
+        payload = {
+            "name": "Bazar Pakaian",
+            "category": "Thrift/Bazaar",
+            "description": "Bazar pakaian preloved.",
+            "rules": "Datang tepat waktu.",
+            "preparation_notes": "Bawa totebag.",
+            "date": "2030-10-03",
+            "time": "09:00",
+            "end_time": "17:00",
+            "location": "Margo City, Depok",
+            "registration_fee": "25000",
+            "max_attendees": 40,
+        }
+
+        with patch(
+            "event.serializers._geocode_location",
+            return_value=(
+                "event-geocode:test",
+                {"lat": "-6.372", "lon": "106.834"},
+            ),
+        ):
+            response = self.client.post(
+                self.url,
+                payload,
+                content_type="application/json",
+            )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["name"], payload["name"])
+        self.assertEqual(response.json()["organizer_name"], organizer.username)
+        self.assertEqual(response.json()["description"], payload["description"])
+        self.assertEqual(response.json()["attendee_count"], 0)
+        event = Event.objects.get(name=payload["name"])
+        self.assertEqual(event.organizer, organizer)
+        self.assertEqual(event.latitude, Decimal("-6.372"))
+        self.assertEqual(event.longitude, Decimal("106.834"))
+        self.assertEqual(event.rules, payload["rules"])
+
+    def test_event_creation_requires_authentication(self):
+        response = self.client.post(
+            self.url,
+            {"name": "Bazar"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_event_creation_rejects_end_time_before_start_time(self):
+        organizer = get_user_model().objects.create_user(username="invalid-event-time")
+        self.client.force_login(organizer)
+        payload = {
+            "name": "Bazar Pakaian",
+            "category": "Thrift/Bazaar",
+            "description": "Bazar pakaian preloved.",
+            "date": "2030-10-03",
+            "time": "09:00",
+            "end_time": "08:00",
+            "location": "Margo City, Depok",
+        }
+
+        with patch(
+            "event.serializers._geocode_location",
+            return_value=(
+                "event-geocode:test",
+                {"lat": "-6.372", "lon": "106.834"},
+            ),
+        ):
+            response = self.client.post(
+                self.url,
+                payload,
+                content_type="application/json",
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("end_time", response.json()["errors"])
+        self.assertFalse(Event.objects.filter(name=payload["name"]).exists())
+
 
 class EventModelTests(TestCase):
     def setUp(self):
