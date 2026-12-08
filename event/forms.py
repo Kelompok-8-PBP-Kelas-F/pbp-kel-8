@@ -179,6 +179,13 @@ class EventForm(forms.ModelForm):
             {"lat": str(latitude), "lon": str(longitude)},
             timeout=30 * 24 * 60 * 60,
         )
+
+        max_att = cleaned_data.get("max_attendees")
+        att = self.instance.attendees.count()
+        if (max_att < att):
+            self.add_error("max_attendees", "max attendees yang baru [" + max_att + "] lebih kecil dari pada attendees [" + att + "]")
+            return cleaned_data
+        
         self.instance.latitude = latitude
         self.instance.longitude = longitude
         return cleaned_data

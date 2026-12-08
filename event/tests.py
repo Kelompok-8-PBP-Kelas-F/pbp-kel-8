@@ -80,6 +80,87 @@ class EventPageTests(TestCase):
         self.assertContains(response, 'value="Yogyakarta"')
 
 
+class EventMapApiTests(TestCase):
+    url = reverse("event_api:event_list")
+
+    def test_api_returns_public_events_ordered_with_map_and_list_fields(self):
+        organizer = get_user_model().objects.create_user(username="map-organizer")
+        later_event = Event.objects.create(
+            name="Workshop Reparasi",
+            organizer=organizer,
+            category="Workshop",
+            desc="Belajar memperbaiki pakaian.",
+            date="2026-11-10",
+            time="13:00",
+            location="Depok",
+            latitude="-6.4025",
+            longitude="106.7942",
+            registration_fee=Decimal("25000.00"),
+            max_attendees=20,
+        )
+        earlier_event = Event.objects.create(
+            name="Bazar Thrift",
+            organizer=organizer,
+            category="Thrift/Bazaar",
+            desc="Bazar pakaian preloved.",
+            date="2026-11-03",
+            time="09:00",
+            location="Margocity",
+            latitude="-6.3720",
+            longitude="106.8340",
+            registration_fee=Decimal("0.00"),
+            max_attendees=50,
+        )
+        attendee = get_user_model().objects.create_user(username="map-attendee")
+        earlier_event.attendees.add(attendee)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["count"], 2)
+        self.assertEqual(
+            [event["id"] for event in payload["events"]],
+            [str(earlier_event.pk), str(later_event.pk)],
+        )
+        self.assertEqual(
+            payload["events"][0],
+            {
+                "id": str(earlier_event.pk),
+                "name": "Bazar Thrift",
+                "category": "Thrift/Bazaar",
+                "date": "2026-11-03",
+                "time": "09:00:00",
+                "end_time": None,
+                "location": "Margocity",
+                "registration_fee": 0.0,
+                "max_attendees": 50,
+                "attendee_count": 1,
+                "latitude": -6.372,
+                "longitude": 106.834,
+            },
+        )
+
+    def test_api_keeps_events_with_missing_coordinates_in_the_list(self):
+        organizer = get_user_model().objects.create_user(username="map-no-coordinate")
+        event = Event.objects.create(
+            name="Workshop tanpa koordinat",
+            organizer=organizer,
+            category="Workshop",
+            desc="Belajar menjahit.",
+            date="2026-11-10",
+            time="13:00",
+            location="Lokasi belum ditentukan",
+        )
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["events"][0]["id"], str(event.pk))
+        self.assertIsNone(response.json()["events"][0]["latitude"])
+        self.assertIsNone(response.json()["events"][0]["longitude"])
+
+
 class EventModelTests(TestCase):
     def setUp(self):
         self.organizer = get_user_model().objects.create_user(username="organizer")
