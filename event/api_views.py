@@ -11,7 +11,8 @@ from .serializers import EventMapSerializer
 @permission_classes([AllowAny])
 def event_list_api(request):
     events = (
-        Event.objects.annotate(attendee_count=Count("attendees"))
+        Event.objects.select_related("organizer")
+        .annotate(attendee_count=Count("attendees"))
         .order_by("date", "time", "id")
     )
     serialized_events = EventMapSerializer(events, many=True).data

@@ -8,6 +8,8 @@ class EventMapSerializer(serializers.ModelSerializer):
     registration_fee = serializers.FloatField()
     latitude = serializers.FloatField(allow_null=True)
     longitude = serializers.FloatField(allow_null=True)
+    organizer_name = serializers.CharField(source="organizer.username", read_only=True)
+    description = serializers.CharField(source="desc", read_only=True)
 
     class Meta:
         model = Event
@@ -15,6 +17,10 @@ class EventMapSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "category",
+            "organizer_name",
+            "description",
+            "rules",
+            "preparation_notes",
             "date",
             "time",
             "end_time",

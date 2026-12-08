@@ -110,6 +110,8 @@ class EventMapApiTests(TestCase):
             longitude="106.8340",
             registration_fee=Decimal("0.00"),
             max_attendees=50,
+            rules="Datang lebih awal.",
+            preparation_notes="Bawa totebag.",
         )
         attendee = get_user_model().objects.create_user(username="map-attendee")
         earlier_event.attendees.add(attendee)
@@ -129,6 +131,10 @@ class EventMapApiTests(TestCase):
                 "id": str(earlier_event.pk),
                 "name": "Bazar Thrift",
                 "category": "Thrift/Bazaar",
+                "organizer_name": "map-organizer",
+                "description": "Bazar pakaian preloved.",
+                "rules": "Datang lebih awal.",
+                "preparation_notes": "Bawa totebag.",
                 "date": "2026-11-03",
                 "time": "09:00:00",
                 "end_time": None,
