@@ -105,6 +105,7 @@ class EventCreateSerializer(serializers.ModelSerializer):
 
 class EventMapSerializer(serializers.ModelSerializer):
     attendee_count = serializers.IntegerField(read_only=True)
+    is_attending = serializers.BooleanField(read_only=True)
     registration_fee = serializers.FloatField()
     latitude = serializers.FloatField(allow_null=True)
     longitude = serializers.FloatField(allow_null=True)
@@ -128,6 +129,7 @@ class EventMapSerializer(serializers.ModelSerializer):
             "registration_fee",
             "max_attendees",
             "attendee_count",
+            "is_attending",
             "latitude",
             "longitude",
         )

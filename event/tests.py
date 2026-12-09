@@ -142,6 +142,7 @@ class EventMapApiTests(TestCase):
                 "registration_fee": 0.0,
                 "max_attendees": 50,
                 "attendee_count": 1,
+                "is_attending": False,
                 "latitude": -6.372,
                 "longitude": 106.834,
             },
@@ -206,6 +207,105 @@ class EventMapApiTests(TestCase):
         self.assertEqual(event.latitude, Decimal("-6.372"))
         self.assertEqual(event.longitude, Decimal("106.834"))
         self.assertEqual(event.rules, payload["rules"])
+
+    def test_event_list_marks_current_users_registration(self):
+        attendee = get_user_model().objects.create_user(username="map-current-attendee")
+        organizer = get_user_model().objects.create_user(username="map-current-organizer")
+        event = Event.objects.create(
+            name="Event yang diikuti",
+            organizer=organizer,
+            category="Swap",
+            desc="Tukar pakaian bersama.",
+            date="2030-10-03",
+            time="09:00",
+            location="Depok",
+        )
+        event.attendees.add(attendee)
+
+        self.client.force_login(attendee)
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["events"][0]["is_attending"])
+
+    def test_authenticated_user_can_register_and_cancel_through_api(self):
+        attendee = get_user_model().objects.create_user(username="api-attendee")
+        organizer = get_user_model().objects.create_user(username="api-organizer")
+        event = Event.objects.create(
+            name="Event pendaftaran API",
+            organizer=organizer,
+            category="Swap",
+            desc="Tukar pakaian bersama.",
+            date="2030-10-03",
+            time="09:00",
+            location="Depok",
+            max_attendees=2,
+        )
+        url = reverse("event_api:event_registration", args=[event.pk])
+        self.client.force_login(attendee)
+
+        join_response = self.client.post(
+            url,
+            {"action": "join"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(join_response.status_code, 200)
+        self.assertEqual(
+            join_response.json(),
+            {
+                "message": "Kamu berhasil terdaftar pada event ini.",
+                "is_attending": True,
+                "attendee_count": 1,
+                "is_full": False,
+            },
+        )
+        self.assertTrue(event.attendees.filter(pk=attendee.pk).exists())
+
+        leave_response = self.client.post(
+            url,
+            {"action": "leave"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(leave_response.status_code, 200)
+        self.assertFalse(leave_response.json()["is_attending"])
+        self.assertEqual(leave_response.json()["attendee_count"], 0)
+        self.assertFalse(event.attendees.filter(pk=attendee.pk).exists())
+
+    def test_event_registration_rejects_full_event_and_anonymous_user(self):
+        attendee = get_user_model().objects.create_user(username="full-api-attendee")
+        organizer = get_user_model().objects.create_user(username="full-api-organizer")
+        event = Event.objects.create(
+            name="Event penuh API",
+            organizer=organizer,
+            category="Swap",
+            desc="Tukar pakaian bersama.",
+            date="2030-10-03",
+            time="09:00",
+            location="Depok",
+            max_attendees=1,
+        )
+        event.attendees.add(organizer)
+        url = reverse("event_api:event_registration", args=[event.pk])
+
+        unauthorized = self.client.post(
+            url,
+            {"action": "join"},
+            content_type="application/json",
+        )
+        self.assertEqual(unauthorized.status_code, 401)
+
+        self.client.force_login(attendee)
+        response = self.client.post(
+            url,
+            {"action": "join"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["is_full"], True)
+        self.assertFalse(event.attendees.filter(pk=attendee.pk).exists())
 
     def test_event_creation_requires_authentication(self):
         response = self.client.post(
